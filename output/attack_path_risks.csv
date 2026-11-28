@@ -1,0 +1,3 @@
+﻿goal_id,scenario_id,target_host,target_privilege,path,mtao_hours,likelihood_percent,business_impact_5,risk_score_100,assumptions,rank
+G2,S2,H13,root,"S2 -> ('H10', 'user') -> ('H13', 'none') -> ('H13', 'root')",1.1,35.0,5,35.0,"network_access: p=0.5, time=0.1h; exploit: p=0.7, time=1.0h",1
+G1,S1,H20,root,"S1 -> ('H01', 'none') -> ('H01', 'user') -> ('H17', 'user') -> ('H20', 'user') -> ('H20', 'root')",3.85,13.68,5,13.68,"network_access: p=0.95, time=0.1h; exploit: p=0.6, time=1.0h; exploit: p=0.6, time=1.0h; trust: p=0.8, time=0.25h; privilege_escalation: p=0.5, time=1.5h",2
