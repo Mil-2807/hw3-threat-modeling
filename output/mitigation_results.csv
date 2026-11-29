@@ -1,0 +1,5 @@
+﻿budget,method,selected_mitigations,total_cost,residual_risk
+30%,greedy,M07;M01,7000,0
+30%,exact,M01;M07,7000,0
+60%,greedy,M07;M01,7000,0
+60%,exact,M01;M07,7000,0

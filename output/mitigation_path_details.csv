@@ -1,0 +1,9 @@
+﻿budget,method,selected_mitigations,goal_id,target_host,path,initial_risk,residual_risk,initial_mtao_hours,residual_mtao_hours,path_survives,status,blocked_by
+30%,greedy,M07;M01,G2,H13,"S2 -> ('H10', 'user') -> ('H13', 'none') -> ('H13', 'root')",35.0,0,1.1,,No,BLOCKED,M07
+30%,greedy,M07;M01,G1,H20,"S1 -> ('H01', 'none') -> ('H01', 'user') -> ('H17', 'user') -> ('H20', 'user') -> ('H20', 'root')",13.68,0,3.85,,No,BLOCKED,M01
+30%,exact,M01;M07,G2,H13,"S2 -> ('H10', 'user') -> ('H13', 'none') -> ('H13', 'root')",35.0,0,1.1,,No,BLOCKED,M07
+30%,exact,M01;M07,G1,H20,"S1 -> ('H01', 'none') -> ('H01', 'user') -> ('H17', 'user') -> ('H20', 'user') -> ('H20', 'root')",13.68,0,3.85,,No,BLOCKED,M01
+60%,greedy,M07;M01,G2,H13,"S2 -> ('H10', 'user') -> ('H13', 'none') -> ('H13', 'root')",35.0,0,1.1,,No,BLOCKED,M07
+60%,greedy,M07;M01,G1,H20,"S1 -> ('H01', 'none') -> ('H01', 'user') -> ('H17', 'user') -> ('H20', 'user') -> ('H20', 'root')",13.68,0,3.85,,No,BLOCKED,M01
+60%,exact,M01;M07,G2,H13,"S2 -> ('H10', 'user') -> ('H13', 'none') -> ('H13', 'root')",35.0,0,1.1,,No,BLOCKED,M07
+60%,exact,M01;M07,G1,H20,"S1 -> ('H01', 'none') -> ('H01', 'user') -> ('H17', 'user') -> ('H20', 'user') -> ('H20', 'root')",13.68,0,3.85,,No,BLOCKED,M01
