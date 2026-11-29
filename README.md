@@ -2,6 +2,117 @@
 Homework 3 for Security Governance
 Deadline : 11th  December, 2026
 
+## Installation and Usage
+
+### Requirements
+
+- Python 3.11
+- pip
+- Internet connection for retrieving vulnerability information from the NVD API
+
+### Installation
+
+Clone the repository and move into the project directory:
+
+```bash
+git clone <YOUR_GITHUB_REPOSITORY_URL>
+cd hw3-threat-modeling
+```
+
+Create and activate a virtual environment:
+
+```bash
+python -m venv .venv
+source .venv/Scripts/activate
+```
+
+Install the required dependencies:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+### Execution
+
+Run the scripts from the project root directory, in the following order.
+
+**1. Network loading and validation**
+
+```bash
+python script/loader.py
+```
+
+**2. Data Flow Diagram and reachability analysis**
+
+```bash
+python script/DFD.py
+python script/reachability.py
+```
+
+**3. CVSS data collection**
+
+```bash
+python script/fetch_cvss.py
+```
+
+**4. STRIDE threat analysis**
+
+```bash
+python script/stride.py
+```
+
+**5. Vulnerability mapping**
+
+```bash
+python script/mapper.py
+python script/update_capec.py
+python script/update_attack.py
+python script/correct_attack_tactics.py
+```
+
+**6. Mapping statistics and visualization**
+
+```bash
+python script/mapping_statistics.py
+python script/mapping_heatmap.py
+```
+
+**7. Attack graph and risk analysis**
+
+```bash
+python script/ag.py
+```
+
+**8. Mitigation analysis**
+
+```bash
+python script/mitigate.py
+```
+
+### Automated tests
+
+Run the test suite from the project root:
+
+```bash
+python -m pytest -v
+```
+
+The current test suite contains 32 automated tests.
+
+### Generated outputs
+
+Generated files are stored in the `output/` directory. They include:
+
+- Data Flow Diagrams
+- Reachability reports
+- STRIDE threat classifications
+- CVSS scores and vulnerability mappings
+- Mapping coverage heatmap
+- Attack path risk reports and visualization
+- Mitigation optimization results and path details
+
+Some scripts retrieve information from external sources, particularly the NVD API. Internet access is therefore required for those steps. API availability and rate limits may affect execution time.
+
 ## Task 1 – System Modeling and Security Goals
 
 ### Network model and validation

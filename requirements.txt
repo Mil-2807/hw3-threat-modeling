@@ -1,0 +1,5 @@
+networkx==3.6.1
+matplotlib==3.11.2
+numpy==2.4.6
+certifi==2026.11.20
+pytest==9.2.0
