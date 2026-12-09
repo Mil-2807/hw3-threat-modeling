@@ -260,27 +260,89 @@ def build_attack_state_graph(network):
 
     return state_graph
 
+
 def add_trust_transitions(state_graph, network):
-    """Add privilege transitions based on trust relationships."""
+    """Add only trust transitions supported by services and firewall rules."""
+
+    hosts = {
+        host["id"]: host
+        for host in network["hosts"]
+    }
+
+    firewall_rules = network.get("firewall_rules", [])
+
+    expected_services = {
+        "ssh-key": {"ssh"},
+        "backup-agent-credentials": {"postgres"},
+        "ci-deploy-key": {"http", "https", "ssh"},
+        "runner-token": {"https"},
+        "cached-domain-admin-credentials": {
+            "ldap", "smb", "netlogon"
+        },
+        "domain-admin": {
+            "smb", "ldap", "netlogon", "ssh", "rdp"
+        },
+        "db-credentials-in-config": {"mysql"}
+    }
 
     for relation in network["trust_relations"]:
         source = relation["from_host"]
         destination = relation["to_host"]
+        trust_type = relation["type"]
+
+        if source not in hosts or destination not in hosts:
+            continue
 
         required = relation.get("requires", "user")
         granted = relation.get("grants", "user")
 
-        if required in ("root on source", "user on source"):
-            required = required.replace(" on source", "")
+        required = required.replace(" on source", "")
+
+        source_zone = hosts[source]["zone"]
+        destination_zone = hosts[destination]["zone"]
+
+        allowed_services = expected_services.get(
+            trust_type, set()
+        )
+
+        compatible = False
+
+        for service in hosts[destination].get("services", []):
+            service_name = service.get("name", "").lower()
+            port = service.get("port", 0)
+
+            if service_name not in allowed_services or port <= 0:
+                continue
+
+            for rule in firewall_rules:
+                if (
+                    rule.get("action") == "allow"
+                    and rule.get("src_zone") == source_zone
+                    and rule.get("dst_zone") == destination_zone
+                    and rule.get("src_host") in ("*", source)
+                    and rule.get("dst_host") in ("*", destination)
+                    and port in rule.get("ports", [])
+                ):
+                    compatible = True
+                    break
+
+            if compatible:
+                break
+
+        if not compatible:
+            continue
 
         state_graph.add_edge(
             (source, required),
             (destination, granted),
             trust_id=relation["id"],
-            transition_type="trust"
+            transition_type="trust",
+            precondition=f"{required} privilege on {source}",
+            postcondition=f"{granted} privilege on {destination}"
         )
 
     return state_graph
+
 
 def add_attacker_entry_points(state_graph, scenarios):
     """Connect attacker scenarios to their initial states."""
@@ -307,8 +369,16 @@ def add_attacker_entry_points(state_graph, scenarios):
 
     return state_graph
 
+
 def add_external_firewall_entries(state_graph, network, scenarios):
-    """Represent Internet access allowed by firewall rules."""
+    """Add Internet entry points only for declared, allowed services."""
+
+    hosts = {
+        host["id"]: host
+        for host in network["hosts"]
+    }
+
+    firewall_rules = network.get("firewall_rules", [])
 
     for scenario in scenarios:
         if scenario.get("entry_zone") != "internet":
@@ -316,26 +386,50 @@ def add_external_firewall_entries(state_graph, network, scenarios):
 
         scenario_id = scenario["id"]
 
-        for rule in network["firewall_rules"]:
+        for rule in firewall_rules:
             if (
-                rule.get("src_zone") == "internet"
-                and rule.get("action") == "allow"
-                and rule.get("dst_host") != "*"
+                rule.get("src_zone") != "internet"
+                or rule.get("action") != "allow"
+                or rule.get("dst_host") == "*"
             ):
-                destination = rule["dst_host"]
+                continue
 
-                state_graph.add_node(
-                    (destination, "none"),
-                    host=destination,
-                    privilege="none"
-                )
+            destination = rule["dst_host"]
 
-                state_graph.add_edge(
-                    scenario_id,
-                    (destination, "none"),
-                    transition_type="network_access",
-                    ports=rule.get("ports", [])
-                )
+            if destination not in hosts:
+                continue
+
+            allowed_ports = set(rule.get("ports", []))
+
+            exposed_services = [
+                service
+                for service in hosts[destination].get("services", [])
+                if service.get("port", 0) in allowed_ports
+                and service.get("port", 0) > 0
+            ]
+
+            if not exposed_services:
+                continue
+
+            ports = sorted({
+                service["port"]
+                for service in exposed_services
+            })
+
+            state_graph.add_node(
+                (destination, "none"),
+                host=destination,
+                privilege="none"
+            )
+
+            state_graph.add_edge(
+                scenario_id,
+                (destination, "none"),
+                transition_type="network_access",
+                ports=ports,
+                precondition="Internet access permitted by firewall",
+                postcondition="Network access to an exposed service"
+            )
 
     return state_graph
 

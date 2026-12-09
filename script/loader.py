@@ -1,8 +1,12 @@
-
 import json
 import sys
+import csv
 from pathlib import Path
-from xml.parsers.expat import model
+
+import networkx as nx
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch
+from matplotlib.lines import Line2D
 
 
 def network_preview(data):
@@ -419,6 +423,15 @@ def main():
 
         model = build_network_model(network)
 
+        output_dir = project_root / "output"
+        generate_reachability(network["network"], output_dir)
+
+        dfd_output = output_dir / "dfd_level1.png"
+        generate_dfd_level1(network["network"], dfd_output)
+
+        from stride import generate_stride
+        generate_stride(network["network"], output_dir)
+
         print("\nFirst data flow:", model["data_flows"][0])
         print("\nFirst trust relation:", model["trust_relations"][0])
         print("\nFirst firewall rule:", model["firewall_rules"][0])
@@ -442,6 +455,445 @@ def main():
     except (FileNotFoundError, ValueError) as error:
         print(f"\nERROR: {error}")
         sys.exit(1)
+
+
+def expand_endpoint(zone, host, hosts):
+    """Expand wildcard hosts into the hosts belonging to a zone."""
+
+    if host != "*":
+        return [host]
+
+    zone_hosts = [
+        item["id"]
+        for item in hosts
+        if item["zone"] == zone
+    ]
+
+    if not zone_hosts:
+        return [f"{zone}/*"]
+
+    return zone_hosts
+
+
+def build_reachability(network):
+    """Build detailed reachability entries from firewall rules."""
+
+    hosts = network["hosts"]
+    firewall_rules = network["firewall_rules"]
+
+    entries = []
+
+    for rule_number, rule in enumerate(firewall_rules, start=1):
+        sources = expand_endpoint(
+            rule["src_zone"],
+            rule["src_host"],
+            hosts
+        )
+
+        destinations = expand_endpoint(
+            rule["dst_zone"],
+            rule["dst_host"],
+            hosts
+        )
+
+        for source in sources:
+            for destination in destinations:
+                for port in rule["ports"]:
+                    entries.append({
+                        "source": source,
+                        "destination": destination,
+                        "port": port,
+                        "action": rule["action"],
+                        "rule": rule_number
+                    })
+
+    return entries
+
+
+def export_reachability_details(entries, output_dir):
+    """Export all expanded firewall rules."""
+
+    file_path = output_dir / "reachability_details.csv"
+
+    with open(file_path, "w", newline="", encoding="utf-8") as file:
+        fieldnames = [
+            "source",
+            "destination",
+            "port",
+            "action",
+            "rule"
+        ]
+
+        writer = csv.DictWriter(file, fieldnames=fieldnames)
+        writer.writeheader()
+        writer.writerows(entries)
+
+    print("Detailed rules saved:", file_path)
+
+
+def export_reachability_matrix(entries, output_dir):
+    """Export a source-destination reachability matrix."""
+
+    endpoints = sorted(
+        set(entry["source"] for entry in entries)
+        | set(entry["destination"] for entry in entries)
+    )
+
+    matrix = {
+        source: {destination: [] for destination in endpoints}
+        for source in endpoints
+    }
+
+    for entry in entries:
+        matrix[entry["source"]][entry["destination"]].append(
+            (entry["port"], entry["action"])
+        )
+
+    file_path = output_dir / "reachability_matrix.csv"
+
+    with open(file_path, "w", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+        writer.writerow(["Source / Destination"] + endpoints)
+
+        for source in endpoints:
+            row = [source]
+
+            for destination in endpoints:
+                rules = matrix[source][destination]
+
+                if not rules:
+                    value = "NO RULE"
+                else:
+                    allowed = sorted({
+                        port for port, action in rules
+                        if action == "allow"
+                    })
+
+                    denied = sorted({
+                        port for port, action in rules
+                        if action == "deny"
+                    })
+
+                    parts = []
+
+                    if allowed:
+                        parts.append(
+                            "ALLOW: " + ",".join(map(str, allowed))
+                        )
+
+                    if denied:
+                        parts.append(
+                            "DENY: " + ",".join(map(str, denied))
+                        )
+
+                    value = " | ".join(parts)
+
+                row.append(value)
+
+            writer.writerow(row)
+
+    print("Reachability matrix saved:", file_path)
+
+
+def generate_reachability(network, output_dir):
+    """Generate reachability CSV reports."""
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    entries = build_reachability(network)
+
+    export_reachability_details(entries, output_dir)
+    export_reachability_matrix(entries, output_dir)
+
+    print("\nReachability analysis completed!")
+    print("Firewall rules:", len(network["firewall_rules"]))
+    print("Expanded entries:", len(entries))
+
+    return entries
+
+def generate_dfd_level1(network, output_path):
+    """Generate a Level-1 DFD grouped by network trust zones."""
+
+    zones = network["zones"]
+    hosts = network["hosts"]
+    data_flows = network["data_flows"]
+    trust_relations = network["trust_relations"]
+
+    # Create graphs
+    flow_graph = nx.DiGraph()
+    trust_graph = nx.DiGraph()
+
+    # Add hosts to both graphs
+    for host in hosts:
+        label = f'{host["id"]}\n{host["name"]}'
+
+        flow_graph.add_node(host["id"], label=label)
+        trust_graph.add_node(host["id"], label=label)
+
+    # External entities
+    external_entities = {
+        "ext-customer": "Customer",
+        "ext-partner": "Partner",
+        "ext-employee": "Employee",
+    }
+
+    for entity_id, label in external_entities.items():
+        flow_graph.add_node(entity_id, label=label)
+
+    # Add data flows
+    for flow in data_flows:
+        flow_graph.add_edge(
+            flow["src"],
+            flow["dst"],
+            label=f'{flow["protocol"]}: {flow["data"]}'
+        )
+
+    # Add trust relations
+    for relation in trust_relations:
+        trust_graph.add_edge(
+            relation["from_host"],
+            relation["to_host"],
+            label=f'{relation["type"]}: {relation["grants"]}'
+        )
+
+    # Define zone positions
+    zone_positions = {
+        "dmz": (0, 3),
+        "corp-lan": (6, 3),
+        "server-lan": (12, 3),
+        "dev-lan": (0, -3),
+        "db-zone": (6, -3),
+        "mgmt": (12, -3),
+        "internet": (-6.5, 0),
+    }
+
+    # Calculate host positions inside each zone
+    positions = {}
+
+    for zone in zones:
+        zone_id = zone["id"]
+        center_x, center_y = zone_positions[zone_id]
+
+        zone_hosts = [
+            host for host in hosts
+            if host["zone"] == zone_id
+        ]
+
+        columns = 3
+        spacing_x = 1.35
+        spacing_y = 1.0
+
+        for index, host in enumerate(zone_hosts):
+            row = index // columns
+            column = index % columns
+
+            # Center the last row when it has fewer than 3 hosts
+            hosts_in_row = min(
+                columns,
+                len(zone_hosts) - row * columns
+            )
+
+            start_x = center_x - (
+                (hosts_in_row - 1) * spacing_x / 2
+            )
+
+            x = start_x + column * spacing_x
+            y = center_y + 0.75 - row * spacing_y
+
+            positions[host["id"]] = (x, y)
+
+    # Position external entities inside the Internet zone
+    positions["ext-customer"] = (-7.3, 0.8)
+    positions["ext-partner"] = (-5.7, 0.8)
+    positions["ext-employee"] = (-6.5, -0.8)
+
+    # Create figure
+    fig, ax = plt.subplots(figsize=(28, 18))
+
+    # Draw trust boundaries before drawing nodes and edges
+    for zone in zones:
+        zone_id = zone["id"]
+        center_x, center_y = zone_positions[zone_id]
+
+        zone_hosts = [
+            host for host in hosts
+            if host["zone"] == zone_id
+        ]
+
+        if zone_id == "internet":
+            width = 5.2
+            height = 4.5
+        else:
+            width = 5.2
+            height = 4.5
+
+        color = "darkgreen" if zone["trusted"] else "darkorange"
+
+        boundary = FancyBboxPatch(
+            (center_x - width / 2, center_y - height / 2),
+            width,
+            height,
+            boxstyle="round,pad=0.15",
+            linewidth=2.5,
+            edgecolor=color,
+            facecolor=color,
+            alpha=0.10,
+            zorder=0
+        )
+
+        ax.add_patch(boundary)
+
+        zone_label = (
+            f'{zone_id} - '
+            f'{"TRUSTED" if zone["trusted"] else "UNTRUSTED"}'
+        )
+
+        ax.text(
+            center_x,
+            center_y + height / 2 - 0.15,
+            zone_label,
+            ha="center",
+            va="top",
+            fontsize=10,
+            fontweight="bold",
+            color=color
+        )
+
+    # Draw data flows in blue
+    nx.draw_networkx_edges(
+        flow_graph,
+        positions,
+        ax=ax,
+        edge_color="blue",
+        style="solid",
+        arrows=True,
+        arrowsize=18,
+        width=1.5,
+        connectionstyle="arc3,rad=0.12"
+    )
+
+    # Draw trust relations in red
+    nx.draw_networkx_edges(
+        trust_graph,
+        positions,
+        ax=ax,
+        edge_color="red",
+        style="dashed",
+        arrows=True,
+        arrowsize=18,
+        width=1.5,
+        connectionstyle="arc3,rad=-0.12"
+    )
+
+    # Draw hosts
+    host_nodes = [host["id"] for host in hosts]
+
+    nx.draw_networkx_nodes(
+        flow_graph,
+        positions,
+        nodelist=host_nodes,
+        node_color="skyblue",
+        node_size=1400,
+        edgecolors="black",
+        ax=ax
+    )
+
+    # Draw external entities
+    nx.draw_networkx_nodes(
+        flow_graph,
+        positions,
+        nodelist=list(external_entities.keys()),
+        node_color="lightgray",
+        node_shape="s",
+        node_size=1500,
+        edgecolors="black",
+        ax=ax
+    )
+
+    # Draw labels
+    nx.draw_networkx_labels(
+        flow_graph,
+        positions,
+        labels={
+            node: flow_graph.nodes[node]["label"]
+            for node in flow_graph.nodes
+        },
+        font_size=10,
+        ax=ax
+    )
+
+    # Edge labels
+    nx.draw_networkx_edge_labels(
+        flow_graph,
+        positions,
+        edge_labels=nx.get_edge_attributes(flow_graph, "label"),
+        font_size=8,
+        font_color="blue",
+        label_pos=0.25,
+        ax=ax
+    )
+
+    nx.draw_networkx_edge_labels(
+        trust_graph,
+        positions,
+        edge_labels=nx.get_edge_attributes(trust_graph, "label"),
+        font_size=8,
+        font_color="red",
+        label_pos=0.75,
+        ax=ax
+    )
+
+    # Legend
+    legend_items = [
+        Line2D([0], [0], color="blue", linewidth=2,
+               label="Data flow"),
+        Line2D([0], [0], color="red", linewidth=2,
+               linestyle="dashed", label="Trust relation"),
+        Line2D([0], [0], color="darkgreen", linewidth=2,
+               label="Trusted zone"),
+        Line2D([0], [0], color="darkorange", linewidth=2,
+               label="Untrusted zone"),
+    ]
+
+    ax.legend(handles=legend_items, loc="lower right")
+
+    ax.set_title(
+        "ACME Retail - DFD Level 1 with Trust Boundaries",
+        fontsize=16,
+        fontweight="bold"
+    )
+
+    ax.axis("off")
+    ax.margins(0.08)
+    plt.tight_layout()
+
+    # Save PNG
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    output_path = Path(output_path).resolve()
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    print("Saving diagram to:", str(output_path))
+
+    fig.savefig(
+        str(output_path),
+        format="png",
+        dpi=300,
+        bbox_inches="tight"
+    )
+
+    print("PNG saved successfully!")
+
+    plt.close(fig)
+
+    print("\nDFD Level 1 generated successfully!")
+    print(f"Zones: {len(zones)}")
+    print(f"Hosts: {len(hosts)}")
+    print(f"Data flows: {len(data_flows)}")
+    print(f"Trust relations: {len(trust_relations)}")
+    print(f"Output: {output_path}")
 
 
 if __name__ == "__main__":

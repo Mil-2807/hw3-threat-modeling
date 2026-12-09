@@ -1,4 +1,3 @@
-
 import json
 import csv
 import ssl
@@ -6,6 +5,9 @@ import time
 import urllib.request
 import urllib.parse
 import certifi
+from collections import Counter
+import matplotlib.pyplot as plt
+import numpy as np
 
 
 def load_network(file_path):
@@ -145,6 +147,206 @@ def create_mapping_template(
     print("\nMapping file saved:", output_file)
     print("Unique CVEs processed:", total)
 
+def apply_capec_mappings(rows):
+    """Apply documented manual CWE-to-CAPEC mappings."""
+
+    capec_mappings = {
+        "CWE-22": {
+            "capec": "CAPEC-126",
+            "source": "https://capec.mitre.org/data/definitions/126.html"
+        }
+    }
+
+    updated = 0
+
+    for row in rows:
+        cwe_values = row["CWE"].split(";")
+        mapped_capecs = []
+
+        for cwe in cwe_values:
+            mapping = capec_mappings.get(cwe)
+
+            if mapping:
+                mapped_capecs.append(mapping["capec"])
+
+                if mapping["source"] not in row["Sources"]:
+                    row["Sources"] += "; " + mapping["source"]
+
+        if mapped_capecs:
+            row["CAPEC"] = ";".join(sorted(set(mapped_capecs)))
+            row["Mapping_Status"] = (
+                "CWE and CAPEC mapped; ATT&CK pending"
+            )
+            updated += 1
+
+    print("Manual CAPEC mappings applied:", updated)
+
+    return rows
+
+def apply_attack_mappings(rows):
+    """Apply documented manual MITRE ATT&CK mappings."""
+
+    mappings = {
+        "CVE-2019-11510": {
+            "techniques": "T1083;T1552.001;T1059;T1133",
+            "tactics": (
+                "Discovery;Credential Access;"
+                "Execution;Initial Access;Persistence"
+            )
+        },
+        "CVE-2021-41773": {
+            "techniques": "T1059;T1210",
+            "tactics": "Execution;Lateral Movement"
+        },
+        "CVE-2021-43798": {
+            "techniques": "Unmapped",
+            "tactics": "Unmapped"
+        }
+    }
+
+    updated = 0
+
+    for row in rows:
+        cve = row["CVE"]
+
+        if cve not in mappings:
+            continue
+
+        mapping = mappings[cve]
+
+        row["ATTACK_Technique"] = mapping["techniques"]
+        row["ATTACK_Tactic"] = mapping["tactics"]
+
+        if mapping["techniques"] == "Unmapped":
+            row["Mapping_Status"] = (
+                "CWE/CAPEC status retained; ATT&CK unmapped"
+            )
+        else:
+            row["Mapping_Status"] = (
+                "CWE and CAPEC mapped; manual ATT&CK mapping proposed (version 15.1)"
+            )
+
+        updated += 1
+
+    print("Manual ATT&CK mappings processed:", updated)
+
+    return rows
+
+def calculate_mapping_statistics(rows):
+    """Calculate CVE mapping coverage and STRIDE distribution."""
+
+    total = len(rows)
+
+    if total == 0:
+        print("No CVE mappings available.")
+        return
+
+    cwe_mapped = sum(
+        1 for row in rows
+        if row["CWE"] != "Unknown"
+    )
+
+    capec_mapped = sum(
+        1 for row in rows
+        if row["CAPEC"] != "Unmapped"
+    )
+
+    attack_mapped = sum(
+        1 for row in rows
+        if row["ATTACK_Technique"] != "Unmapped"
+    )
+
+    print("\n========== CVE MAPPING COVERAGE ==========")
+    print("Total unique CVEs:", total)
+
+    for name, count in [
+        ("CWE", cwe_mapped),
+        ("CAPEC", capec_mapped),
+        ("MITRE ATT&CK", attack_mapped)
+    ]:
+        percentage = count / total * 100
+        print(
+            f"{name}: {count} mapped, "
+            f"{total - count} unmapped ({percentage:.1f}%)"
+        )
+
+    print("\n========== STRIDE DISTRIBUTION ==========")
+
+    stride_counter = Counter()
+
+    for row in rows:
+        for category in row["STRIDE"].split(";"):
+            category = category.strip()
+
+            if category and category != "Unknown":
+                stride_counter[category] += 1
+
+    for category, count in sorted(stride_counter.items()):
+        print(f"{category}: {count}")
+
+def generate_mapping_heatmap(rows, output_file):
+    """Generate a heatmap showing mapping coverage."""
+
+    categories = ["CWE", "CAPEC", "ATT&CK"]
+    total = len(rows)
+
+    if total == 0:
+        print("No data available for heatmap.")
+        return
+
+    mapped_counts = [
+        sum(1 for row in rows if row["CWE"] != "Unknown"),
+        sum(1 for row in rows if row["CAPEC"] != "Unmapped"),
+        sum(
+            1 for row in rows
+            if row["ATTACK_Technique"] != "Unmapped"
+        )
+    ]
+
+    coverage = np.array([
+        [count, total - count]
+        for count in mapped_counts
+    ])
+
+    fig, ax = plt.subplots(figsize=(8, 4))
+
+    image = ax.imshow(
+        coverage,
+        cmap="YlGn",
+        aspect="auto"
+    )
+
+    ax.set_xticks([0, 1])
+    ax.set_xticklabels(["Mapped", "Unmapped"])
+    ax.set_yticks(range(len(categories)))
+    ax.set_yticklabels(categories)
+
+    ax.set_title("CVE Mapping Coverage Heatmap")
+    ax.set_xlabel("Mapping status")
+
+    for i in range(len(categories)):
+        for j in range(2):
+            ax.text(
+                j, i,
+                str(coverage[i, j]),
+                ha="center",
+                va="center",
+                color="black",
+                fontsize=12
+            )
+
+    fig.colorbar(image, ax=ax, label="Number of CVEs")
+    plt.tight_layout()
+
+    plt.savefig(
+        output_file,
+        dpi=300,
+        bbox_inches="tight"
+    )
+
+    plt.close(fig)
+
+    print("Heatmap saved:", output_file)
 
 def main():
     network_data = load_network("data/network.json")
@@ -156,11 +358,47 @@ def main():
 
     cve_hosts = collect_cves(network)
 
+    # Step 1: Retrieve CWE information from NVD.
     create_mapping_template(
         cve_hosts,
         stride_data,
         "output/cve_mapping.csv"
     )
+
+    # Step 2: Load the generated mapping file.
+    with open(
+        "output/cve_mapping.csv",
+        "r",
+        encoding="utf-8-sig"
+    ) as file:
+        rows = list(csv.DictReader(file))
+        fields = rows[0].keys() if rows else []
+
+    # Step 3: Apply manual CAPEC and ATT&CK mappings.
+    rows = apply_capec_mappings(rows)
+    rows = apply_attack_mappings(rows)
+
+    # Step 4: Save the updated mapping file.
+    with open(
+        "output/cve_mapping.csv",
+        "w",
+        newline="",
+        encoding="utf-8-sig"
+    ) as file:
+        writer = csv.DictWriter(file, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+    # Step 5: Calculate mapping coverage.
+    calculate_mapping_statistics(rows)
+
+    # Step 6: Generate the mapping heatmap.
+    generate_mapping_heatmap(
+        rows,
+        "output/mapping_heatmap.png"
+    )
+
+    print("\nMAPPER analysis completed successfully.")
 
 
 if __name__ == "__main__":

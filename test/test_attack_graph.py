@@ -62,14 +62,40 @@ def test_attack_state_graph_creates_host_privilege_states():
     assert state_graph.number_of_edges() == 0
 
 
+
 def test_trust_transitions_are_added():
     data = load_network(NETWORK_FILE)
     state_graph = build_attack_state_graph(data["network"])
 
     add_trust_transitions(state_graph, data["network"])
 
-    assert state_graph.number_of_edges() == 9
-    assert state_graph.has_edge(("H13", "root"), ("H14", "root"))
+    expected_transitions = [
+        (("H26", "user"), ("H18", "user")),
+        (("H25", "user"), ("H16", "user")),
+        (("H11", "root"), ("H13", "root")),
+        (("H17", "user"), ("H20", "user")),
+    ]
+
+    assert state_graph.number_of_edges() == 4
+
+    for source, destination in expected_transitions:
+        assert state_graph.has_edge(source, destination)
+
+    assert not state_graph.has_edge(
+        ("H26", "user"), ("H20", "user")
+    )
+    assert not state_graph.has_edge(
+        ("H18", "user"), ("H21", "user")
+    )
+    assert not state_graph.has_edge(
+        ("H16", "user"), ("H17", "user")
+    )
+    assert not state_graph.has_edge(
+        ("H13", "root"), ("H14", "root")
+    )
+    assert not state_graph.has_edge(
+        ("H13", "root"), ("H26", "root")
+    )
 
 
 def test_attacker_entry_points_are_added():

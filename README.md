@@ -34,61 +34,57 @@ python -m pip install -r requirements.txt
 
 ### Execution
 
-Run the scripts from the project root directory, in the following order.
+Run the five core modules from the project root directory in the following order.
 
-**1. Network loading and validation**
+**1. Network loading, validation, DFD and reachability**
 
 ```bash
 python script/loader.py
 ```
 
-**2. Data Flow Diagram and reachability analysis**
+This module validates the network configuration, builds the network model, generates the Level-1 DFD and exports reachability results.
 
-```bash
-python script/DFD.py
-python script/reachability.py
-```
-
-**3. CVSS data collection**
-
-```bash
-python script/fetch_cvss.py
-```
-
-**4. STRIDE threat analysis**
+**2. STRIDE threat analysis**
 
 ```bash
 python script/stride.py
 ```
 
-**5. Vulnerability mapping**
+Generates the STRIDE threat analysis and exports the identified threats.
+
+**3. Vulnerability mapping**
 
 ```bash
 python script/mapper.py
-python script/update_capec.py
-python script/update_attack.py
-python script/correct_attack_tactics.py
 ```
 
-**6. Mapping statistics and visualization**
+Retrieves CWE information from the NVD API, applies the proposed CAPEC and ATT&CK mappings, calculates mapping coverage and generates the mapping heatmap.
 
-```bash
-python script/mapping_statistics.py
-python script/mapping_heatmap.py
-```
-
-**7. Attack graph and risk analysis**
+**4. Attack graph and risk analysis**
 
 ```bash
 python script/ag.py
 ```
 
-**8. Mitigation analysis**
+Builds the attack state graph, identifies modeled attack paths, estimates their risks and generates the attack path visualization.
+
+**5. Security mitigation analysis**
 
 ```bash
 python script/mitigate.py
 ```
 
+Evaluates mitigation strategies under 30% and 60% budgets, compares Greedy and Exact optimization, and exports residual risk results.
+
+### Automated tests
+
+Run the test suite from the project root:
+
+```bash
+python -m pytest -v
+```
+
+The current test suite contains 32 automated tests.
 ### Automated tests
 
 Run the test suite from the project root:
