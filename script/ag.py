@@ -3,6 +3,7 @@ import json
 import networkx as nx
 import matplotlib.pyplot as plt
 from pathlib import Path
+import time
 
 
 def load_network(file_path):
@@ -585,6 +586,7 @@ def calculate_path_risks(paths, state_graph, network):
         likelihood = 1.0
         mtao = 0.0
         assumptions = []
+        transition_ids = []
 
         for source, destination in zip(path, path[1:]):
             edge_data = state_graph.get_edge_data(source, destination)
@@ -596,6 +598,14 @@ def calculate_path_risks(paths, state_graph, network):
             transition_type = edge_data.get("transition_type")
             cve = edge_data.get("cve")
             trust_id = edge_data.get("trust_id")
+            ports = edge_data.get("ports", [])
+
+            if cve:
+                transition_ids.append(cve)
+            elif trust_id:
+                transition_ids.append(trust_id)
+            elif transition_type:
+                transition_ids.append(transition_type)
 
             estimate = None
 
@@ -636,6 +646,15 @@ def calculate_path_risks(paths, state_graph, network):
             "likelihood_percent": round(likelihood * 100, 2),
             "business_impact_5": impact,
             "risk_score_100": round(risk, 2),
+            "transitions": "; ".join(transition_ids),
+            "ports": "; ".join(
+                str(port)
+                for port in sorted({
+                    port
+                    for source, destination in zip(path, path[1:])
+                    for port in state_graph.get_edge_data(source, destination).get("ports", [])
+                })
+            ),
             "assumptions": "; ".join(assumptions),
         }
 
@@ -863,11 +882,17 @@ if __name__ == "__main__":
             )
 
     
+    start_time = time.perf_counter()
+
     paths = find_attack_paths(
         state_graph,
         network_data["attacker_scenarios"],
         network_data["goals"]
     )
+
+    computation_time = time.perf_counter() - start_time
+
+    print(f"\nPath enumeration time: {computation_time:.6f} seconds")
 
     print("\n===== PATH RISK ANALYSIS =====")
 

@@ -284,58 +284,76 @@ def calculate_mapping_statistics(rows):
     for category, count in sorted(stride_counter.items()):
         print(f"{category}: {count}")
 
+
 def generate_mapping_heatmap(rows, output_file):
-    """Generate a heatmap showing mapping coverage."""
+    """Generate an ATT&CK tactic heatmap based on mapped techniques."""
 
-    categories = ["CWE", "CAPEC", "ATT&CK"]
-    total = len(rows)
-
-    if total == 0:
-        print("No data available for heatmap.")
-        return
-
-    mapped_counts = [
-        sum(1 for row in rows if row["CWE"] != "Unknown"),
-        sum(1 for row in rows if row["CAPEC"] != "Unmapped"),
-        sum(
-            1 for row in rows
-            if row["ATTACK_Technique"] != "Unmapped"
-        )
+    tactics = [
+        "Reconnaissance",
+        "Resource Development",
+        "Initial Access",
+        "Execution",
+        "Persistence",
+        "Privilege Escalation",
+        "Defense Evasion",
+        "Credential Access",
+        "Discovery",
+        "Lateral Movement",
+        "Collection",
+        "Command and Control",
+        "Exfiltration",
+        "Impact"
     ]
 
-    coverage = np.array([
-        [count, total - count]
-        for count in mapped_counts
+    technique_tactics = {
+        "T1083": ["Discovery"],
+        "T1552.001": ["Credential Access"],
+        "T1059": ["Execution"],
+        "T1133": ["Initial Access", "Persistence"],
+        "T1210": ["Lateral Movement"]
+    }
+
+    tactic_counts = {tactic: 0 for tactic in tactics}
+
+    for row in rows:
+        techniques = row["ATTACK_Technique"].split(";")
+
+        for technique in techniques:
+            technique = technique.strip()
+
+            for tactic in technique_tactics.get(technique, []):
+                tactic_counts[tactic] += 1
+
+    values = np.array([
+        [tactic_counts[tactic]]
+        for tactic in tactics
     ])
 
-    fig, ax = plt.subplots(figsize=(8, 4))
+    fig, ax = plt.subplots(figsize=(9, 7))
 
     image = ax.imshow(
-        coverage,
+        values,
         cmap="YlGn",
         aspect="auto"
     )
 
-    ax.set_xticks([0, 1])
-    ax.set_xticklabels(["Mapped", "Unmapped"])
-    ax.set_yticks(range(len(categories)))
-    ax.set_yticklabels(categories)
+    ax.set_xticks([0])
+    ax.set_xticklabels(["Mapped techniques"])
+    ax.set_yticks(range(len(tactics)))
+    ax.set_yticklabels(tactics)
 
-    ax.set_title("CVE Mapping Coverage Heatmap")
-    ax.set_xlabel("Mapping status")
+    ax.set_title("MITRE ATT&CK Technique Coverage by Tactic")
 
-    for i in range(len(categories)):
-        for j in range(2):
-            ax.text(
-                j, i,
-                str(coverage[i, j]),
-                ha="center",
-                va="center",
-                color="black",
-                fontsize=12
-            )
+    for i, tactic in enumerate(tactics):
+        ax.text(
+            0, i,
+            str(tactic_counts[tactic]),
+            ha="center",
+            va="center",
+            color="black"
+        )
 
-    fig.colorbar(image, ax=ax, label="Number of CVEs")
+    fig.colorbar(image, ax=ax, label="Number of technique mappings")
     plt.tight_layout()
 
     plt.savefig(
@@ -346,7 +364,7 @@ def generate_mapping_heatmap(rows, output_file):
 
     plt.close(fig)
 
-    print("Heatmap saved:", output_file)
+    print("ATT&CK tactic heatmap saved:", output_file)
 
 def main():
     network_data = load_network("data/network.json")

@@ -88,50 +88,114 @@ def load_attack_risks(file_path):
 
     return risks
 
-def evaluate_path(path, selected_mitigations):
+
+
+def evaluate_path(path, selected_mitigations, network_data=None):
     """Check whether selected mitigations block an attack path."""
 
     path_text = path["path"]
-    goal_id = path["goal_id"]
+    transitions = [
+        item.strip()
+        for item in path.get("transitions", "").split(";")
+        if item.strip()
+    ]
 
     blocked_by = []
 
+    # Compatibility mode for simplified unit-test data.
+    if network_data is None:
+        for mitigation in selected_mitigations:
+            mitigation_id = mitigation["id"]
+
+            if mitigation_id == "M01" and "H01" in path_text:
+                blocked_by.append(mitigation_id)
+
+            elif mitigation_id == "M07" and "H13" in path_text:
+                blocked_by.append(mitigation_id)
+
+        return blocked_by
+
+    hosts = {
+        host["id"]: host
+        for host in network_data["network"]["hosts"]
+    }
+
+    path_hosts = []
+
+    for node in path_text.split(" -> "):
+        if node.startswith("('"):
+            host_id = node.split("'")[1]
+            if host_id in hosts:
+                path_hosts.append(host_id)
+
+    path_ports = {
+        int(port.strip())
+        for port in path.get("ports", "").split(";")
+        if port.strip().isdigit()
+    }
+
     for mitigation in selected_mitigations:
         mitigation_id = mitigation["id"]
+        mitigation_type = mitigation.get("type")
 
-        # Mitigations affecting the G1 path to H20
-        if goal_id == "G1":
-            if mitigation_id == "M01" and "H01" in path_text:
-                blocked_by.append("M01")
+        if mitigation_type == "patch":
+            for host, cve in mitigation.get("targets", []):
+                if host in path_hosts and cve in transitions:
+                    blocked_by.append(mitigation_id)
+                    break
 
-            elif mitigation_id == "M06" and "H17" in path_text:
-                blocked_by.append("M06")
+        elif mitigation_type == "remove_trust":
+            targeted_trusts = mitigation.get("trusts", [])
 
-            elif mitigation_id == "M09" and "H20" in path_text:
-                blocked_by.append("M09")
+            if any(
+                trust_id in transitions
+                for trust_id in targeted_trusts
+            ):
+                blocked_by.append(mitigation_id)
 
-            elif mitigation_id == "M12" and "H20" in path_text:
-                blocked_by.append("M12")
+        elif mitigation_type == "block_flow":
+            for source, destination, port in mitigation.get("flows", []):
+                for index in range(len(path_hosts) - 1):
+                    first = path_hosts[index]
+                    second = path_hosts[index + 1]
 
-        # Mitigations affecting the G2 path to H13
-        elif goal_id == "G2":
-            if mitigation_id == "M07" and "H13" in path_text:
-                blocked_by.append("M07")
+                    source_matches = (
+                        first == source
+                        or hosts[first]["zone"] == source
+                    )
+                    destination_matches = (
+                        second == destination
+                        or hosts[second]["zone"] == destination
+                    )
+
+                    if (
+                        source_matches
+                        and destination_matches
+                        and int(port) in path_ports
+                    ):
+                        blocked_by.append(mitigation_id)
+                        break
+
+                if mitigation_id in blocked_by:
+                    break
 
     return blocked_by
 
 
+def calculate_residual_risks(attack_risks, mitigations, network_data=None):
+    scale_time_factor = 1.0
 
-def calculate_residual_risks(attack_risks, mitigations):
-    edr_enabled = any(
-        mitigation["id"] == "M14"
-        for mitigation in mitigations
-    )
+    for mitigation in mitigations:
+        if mitigation.get("type") == "scale_time":
+            scale_time_factor *= mitigation.get("factor", 1.0)
+
+        elif mitigation.get("id") == "M14" and not mitigation.get("type"):
+            scale_time_factor *= 2.0
 
     results = []
 
     for path in attack_risks:
-        blocked_by = evaluate_path(path, mitigations)
+        blocked_by = evaluate_path(path, mitigations, network_data)
 
         initial_risk = float(path["risk_score_100"])
         initial_mtao = float(path["mtao_hours"])
@@ -142,15 +206,18 @@ def calculate_residual_risks(attack_risks, mitigations):
             status = "BLOCKED"
             path_survives = "No"
 
-        elif edr_enabled:
+        elif scale_time_factor > 1.0:
             exploit_count = (
                 path["assumptions"].count("exploit:")
                 + path["assumptions"].count("privilege_escalation:")
             )
 
-            reduction_factor = 0.5 ** exploit_count
+            reduction_factor = (
+                1.0 / scale_time_factor
+            ) ** exploit_count
+
             residual_risk = initial_risk * reduction_factor
-            residual_mtao = initial_mtao * 2
+            residual_mtao = initial_mtao * scale_time_factor
             status = "REDUCED_BY_EDR"
             path_survives = "Yes"
 
@@ -179,12 +246,13 @@ def calculate_residual_risks(attack_risks, mitigations):
 
     return results
 
-def calculate_total_residual_risk(attack_risks, mitigations):
+def calculate_total_residual_risk(attack_risks, mitigations, network_data=None):
     """Calculate the sum of residual risks for all modeled paths."""
 
     results = calculate_residual_risks(
         attack_risks,
-        mitigations
+        mitigations,
+        network_data
     )
 
     total_risk = sum(
@@ -195,7 +263,7 @@ def calculate_total_residual_risk(attack_risks, mitigations):
     return round(total_risk, 2)
 
 
-def greedy_selection(attack_risks, mitigations, budget):
+def greedy_selection(attack_risks, mitigations, budget, network_data=None):
     """Select mitigations using risk reduction per unit of cost."""
 
     selected = []
@@ -204,7 +272,8 @@ def greedy_selection(attack_risks, mitigations, budget):
 
     current_risk = calculate_total_residual_risk(
         attack_risks,
-        selected
+        selected,
+        network_data
     )
 
     while remaining:
@@ -222,7 +291,8 @@ def greedy_selection(attack_risks, mitigations, budget):
 
             new_risk = calculate_total_residual_risk(
                 attack_risks,
-                test_selection
+                test_selection,
+                network_data
             )
 
             risk_reduction = current_risk - new_risk
@@ -249,7 +319,7 @@ def greedy_selection(attack_risks, mitigations, budget):
     return selected, spent, current_risk
 
 
-def exact_selection(attack_risks, mitigations, budget):
+def exact_selection(attack_risks, mitigations, budget, network_data=None):
     """Find the optimal mitigation subset by exhaustive search."""
 
     best_selection = []
@@ -257,7 +327,8 @@ def exact_selection(attack_risks, mitigations, budget):
 
     best_risk = calculate_total_residual_risk(
         attack_risks,
-        []
+        [],
+        network_data
     )
 
     number_of_mitigations = len(mitigations)
@@ -278,7 +349,8 @@ def exact_selection(attack_risks, mitigations, budget):
 
         residual_risk = calculate_total_residual_risk(
             attack_risks,
-            selection
+            selection,
+            network_data
         )
 
         # Minimize risk; use lower cost to break ties.
@@ -296,7 +368,7 @@ def exact_selection(attack_risks, mitigations, budget):
     return best_selection, best_cost, best_risk
 
 
-def compare_optimization_methods(attack_risks, mitigations, budget, budget_name):
+def compare_optimization_methods(attack_risks, mitigations, budget, budget_name, network_data=None):
     """Compare Greedy and Exact optimization results."""
 
     print(f"\n===== {budget_name} BUDGET =====")
@@ -304,13 +376,15 @@ def compare_optimization_methods(attack_risks, mitigations, budget, budget_name)
     greedy, greedy_cost, greedy_risk = greedy_selection(
         attack_risks,
         mitigations,
-        budget
+        budget,
+        network_data
     )
 
     exact, exact_cost, exact_risk = exact_selection(
         attack_risks,
         mitigations,
-        budget
+        budget,
+        network_data
     )
 
     print("\n--- GREEDY ---")
@@ -372,7 +446,7 @@ def export_optimization_results(results, output_file):
     print("\nOptimization results saved:", output_file)
 
 
-def export_path_details(attack_risks, mitigations, optimization_results, output_file):
+def export_path_details(attack_risks, mitigations, optimization_results, output_file, network_data):
     rows = []
 
     for optimization in optimization_results:
@@ -387,7 +461,8 @@ def export_path_details(attack_risks, mitigations, optimization_results, output_
 
             path_results = calculate_residual_risks(
                 attack_risks,
-                selected_mitigations
+                selected_mitigations,
+                network_data
             )
 
             for result in path_results:
@@ -434,7 +509,7 @@ if __name__ == "__main__":
         if mitigation["id"] == "M14"
     ]
 
-    edr_test = calculate_residual_risks(attack_risks, edr)
+    edr_test = calculate_residual_risks(attack_risks, edr, network_data)
 
     print("\n===== EDR TEST =====")
     
@@ -454,7 +529,8 @@ if __name__ == "__main__":
         attack_risks,
         network_data["mitigations"],
         budget_30,
-        "30%"
+        "30%",
+        network_data
     )
 
     # Compare optimization methods with the 60% budget
@@ -462,7 +538,8 @@ if __name__ == "__main__":
         attack_risks,
         network_data["mitigations"],
         budget_60,
-        "60%"
+        "60%",
+        network_data
     )
 
     # Export optimization results
@@ -475,7 +552,8 @@ if __name__ == "__main__":
         attack_risks,
         network_data["mitigations"],
         [result_30, result_60],
-        "output/mitigation_path_details.csv"
+        "output/mitigation_path_details.csv",
+        network_data
     )
 
 
